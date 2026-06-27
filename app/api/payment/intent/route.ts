@@ -18,12 +18,27 @@ export async function POST(req: Request) {
       return new NextResponse('Bad request', { status: 400 })
     }
 
-    // Calculate total
-    const total = items.reduce(
-      (acc: number, item: { price: number; quantity: number }) =>
-        acc + item.price * item.quantity,
-      0
-    )
+    // Resolve prices from the catalog — never trust the client-supplied price,
+    // otherwise a tampered request could pay an arbitrary amount.
+    const productIds: string[] = items.map((i: { id: string }) => i.id)
+    const products = await prisma.product.findMany({
+      where: { id: { in: productIds } },
+      select: { id: true, price: true },
+    })
+    const priceById = new Map(products.map((p) => [p.id, Number(p.price)]))
+
+    let total = 0
+    for (const item of items as Array<{ id: string; quantity: number }>) {
+      const price = priceById.get(item.id)
+      if (price === undefined) {
+        return new NextResponse(`Unknown product: ${item.id}`, { status: 400 })
+      }
+      const qty = Number(item.quantity)
+      if (!Number.isInteger(qty) || qty <= 0) {
+        return new NextResponse('Invalid quantity', { status: 400 })
+      }
+      total += price * qty
+    }
 
     // Create payment intent
     const paymentIntent = await stripe.paymentIntents.create({

@@ -43,19 +43,50 @@ export async function POST(req: Request) {
       )
     }
 
+    // Resolve authoritative prices and stock from the catalog. The client-sent
+    // price/total are never trusted — otherwise a tampered request could record
+    // an order (and charge) for an arbitrary amount.
+    const productIds = validatedData.items.map((item) => item.productId)
+    const products = await prisma.product.findMany({
+      where: { id: { in: productIds } },
+      select: { id: true, price: true, stock: true },
+    })
+    const productById = new Map(products.map((p) => [p.id, p]))
+
+    for (const item of validatedData.items) {
+      const product = productById.get(item.productId)
+      if (!product) {
+        return NextResponse.json(
+          { error: `Product not found: ${item.productId}` },
+          { status: 400 }
+        )
+      }
+      if (product.stock < item.quantity) {
+        return NextResponse.json(
+          { error: `Insufficient stock for product ${item.productId}` },
+          { status: 400 }
+        )
+      }
+    }
+
+    const computedTotal = validatedData.items.reduce(
+      (acc, item) => acc + Number(productById.get(item.productId)!.price) * item.quantity,
+      0
+    )
+
     // Create the order and order items in a transaction
     const order = await prisma.$transaction(async (tx) => {
       // Create the order
       const order = await tx.order.create({
         data: {
           userId: session.user.id,
-          total: validatedData.total,
+          total: computedTotal,
           addressId: validatedData.addressId,
           orderItems: {
             create: validatedData.items.map((item) => ({
               productId: item.productId,
               quantity: item.quantity,
-              price: item.price,
+              price: productById.get(item.productId)!.price,
             })),
           },
         },
