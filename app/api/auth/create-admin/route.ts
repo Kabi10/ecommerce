@@ -20,8 +20,17 @@ export async function POST(req: Request) {
     // Validate input
     const validatedData = adminSignUpSchema.parse(body)
 
-    // Verify secret key (in production, use a secure environment variable)
-    const ADMIN_SECRET_KEY = process.env.ADMIN_SECRET_KEY || 'your-development-secret-key'
+    // Require a configured secret. Never fall back to a hardcoded default — a
+    // default committed to the repo would let anyone create an ADMIN account on
+    // any deployment that forgot to set ADMIN_SECRET_KEY (privilege escalation).
+    const ADMIN_SECRET_KEY = process.env.ADMIN_SECRET_KEY
+    if (!ADMIN_SECRET_KEY) {
+      console.error('ADMIN_SECRET_KEY is not set; refusing admin creation')
+      return NextResponse.json(
+        { message: 'Admin creation is not configured' },
+        { status: 503 }
+      )
+    }
     if (validatedData.secretKey !== ADMIN_SECRET_KEY) {
       return NextResponse.json(
         { message: 'Invalid secret key' },
